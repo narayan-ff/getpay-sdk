@@ -65,14 +65,27 @@ $options = CheckoutOptionsBuilder::make(app(GetPayConfig::class))
     ->toArray();
 ```
 
-Attach `onSuccess` / `onError` in JS, load the bundle from `checkoutLibraryUrl`, then:
+### App integration pattern (example application)
+
+GetPay’s four pages map like this — **init the SDK on the payment page**, not on the product page:
+
+1. **Product / cart** — create pending order server-side, redirect browser to `/payment?booking=…` (or pass order query params).
+2. **Payment page** — branded shell + `<div id="checkout"></div>`; server builds options (`CheckoutOptionsBuilder`); JS loads bundle + `initialize()`. Callbacks point at success/fail URLs.
+3. **Fail URL** — iframe breakout + mark payment failed + merchant-status.
+4. **Success URL** — iframe breakout + token HMAC + merchant-status + confirm.
+
+Do **not** call `initialize()` on the product page and hop to a bare `/payment` via `onSuccess` — that leaves an empty shell and fights caching. Prefer Example Store’s auto-checkout on the payment page.
 
 ```js
-const checkout = new window.GetPay({ ...options, onSuccess, onError });
+const checkout = new window.GetPay({
+  ...options,
+  onSuccess: () => {}, // already on payment page
+  onError,
+});
 checkout.initialize();
 ```
 
-GetPay requires a separate payment page with `<div id="checkout"></div>` and iframe breakout on success/fail pages ([docs](https://getpay.global/web-integration/)).
+GetPay still requires a dedicated `#checkout` mount and iframe breakout on success/fail ([docs](https://getpay.global/web-integration/)).
 
 ### Verify return
 
