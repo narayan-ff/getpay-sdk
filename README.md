@@ -4,7 +4,7 @@ The package provides the GetPay checkout page, browser initialization and remoun
 
 ## Install and configure
 
-In this repository Composer loads `sanzgrapher/getpay-sdk` from `packages/getpay-sdk`. To use it in another project, make the package available through that project's Composer repository and require `sanzgrapher/getpay-sdk`.
+Add `https://github.com/sanzgrapher/getpay-sdk` as a VCS repository in your application’s Composer configuration, then run `composer require sanzgrapher/getpay-sdk:0.1.0`.
 
 Publish the configuration if you want a copy of all defaults:
 
@@ -53,7 +53,7 @@ Include `@include('getpay::start')` on the page initiating checkout and call `aw
 
 ## Tests and provider documentation
 
-the example application's checkout and payment-return feature tests exercise the integrated package routes with a mocked merchant-status endpoint. Package unit tests use Testbench.
+Run `composer install` and `vendor/bin/phpunit` to execute the SDK tests with Laravel Testbench.
 
 - [GetPay Web Checkout Integration](https://getpay.global/web-integration/)
 - [GetPay Integration & Docs](https://getpay.global/integration-docs/)
