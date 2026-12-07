@@ -1,142 +1,59 @@
 # GetPay SDK for Laravel
 
-Plug-and-play [GetPay](https://getpay.global/web-integration/) web checkout helpers for Laravel. Protocol concerns (token HMAC, merchant-status, checkout options, success redirect parse) live here so apps stay thin.
+The package provides the GetPay checkout page, browser initialization and remount, signed return routes, and server-side payment verification. Your app supplies the order, price, and result handler.
 
-## Install (path package)
+## Install and configure
 
-Already wired in the example application via Composer path repo:
+In this repository Composer loads `sanzgrapher/getpay-sdk` from `packages/getpay-sdk`. To use it in another project, make the package available through that project's Composer repository and require `sanzgrapher/getpay-sdk`.
 
-```json
-"repositories": [{ "type": "path", "url": "packages/getpay-sdk" }],
-"require": { "sanzgrapher/getpay-sdk": "*" }
-```
-
-Publish config (optional):
+Publish the configuration if you want a copy of all defaults:
 
 ```bash
 php artisan vendor:publish --tag=getpay-config
 ```
 
-## Environment
+| Environment variable | Purpose |
+| --- | --- |
+| `GETPAY_OPR_KEY`, `GETPAY_PAP_INFO`, `GETPAY_INS_KEY` | Merchant credentials supplied by GetPay |
+| `GETPAY_BASE_URL`, `GETPAY_BUNDLE_URL`, `GETPAY_MERCHANT_STATUS_API_URL` | API base, browser SDK, and merchant-status URLs for the chosen environment |
+| `GETPAY_WEBSITE_DOMAIN` | Registered checkout website domain, defaults to `APP_URL` |
+| `GETPAY_CURRENCY`, `GETPAY_BUSINESS_NAME`, `GETPAY_THEME_COLOR`, `GETPAY_IMAGE_URL` | Default currency and branding |
 
+Set `integration` in `config/getpay.php` to your implementation of `Sanzgrapher\GetPay\CheckoutIntegration`. This enables the package routes. Paths and route names are configurable. Checkout defaults to the `web` and `auth` middleware. Set `checkout_middleware` to add your own requirements.
 
-| Variable                         | Purpose                                                     |
-| -------------------------------- | ----------------------------------------------------------- |
-| `GETPAY_OPR_KEY`                 | Operator hash key (token HMAC + JS options)                 |
-| `GETPAY_PAP_INFO`                | Institution/MID/TID blob                                    |
-| `GETPAY_INS_KEY`                 | Institution key (empty string if operator-hosted)           |
-| `GETPAY_MERCHANT_STATUS_API_URL` | `{baseURL}/v1/secure-merchant/transactions/merchant-status` |
-| `GETPAY_BUNDLE_URL`              | Checkout JS bundle URL                                      |
-| `GETPAY_BASE_URL`                | UAT or production API base                                  |
-| `GETPAY_BUSINESS_NAME`           | Shown on hosted checkout                                    |
-| `GETPAY_CURRENCY`                | Default currency (e.g. `USD`)                               |
-| `GETPAY_THEME_COLOR`             | Hex theme                                                   |
-| `GETPAY_IMAGE_URL`               | Logo URL for checkout                                       |
+## Connect your order
 
-
-## Usage
-
-### Share public config to the browser
+1. In your existing order or deposit action, persist a unique merchant client reference, an opaque checkout identifier, and the expected amount and currency. Calculate the payable amount from your own records.
+2. Use the SDK to build options from that record. You can set buyer details, prefilled or disabled fields, and order summary HTML on the builder.
+3. The adapter's `checkout(Request $request, string $checkout)` looks up the pending order by its opaque identifier, checks ownership or other checkout eligibility, and returns `['checkoutOptions' => $options]` plus any data needed by your view. Build the options from the same saved price and currency used for verification.
+4. The adapter's `payment(string $clientReference)` returns the expected integer amount in minor units, currency, and a completion closure. The package calls the closure with the transaction ID, current merchant response, and the outcome (`true` for paid, `false` for failed, or `null` for processing). Persist the result idempotently, fulfill the order as appropriate, and return your result page or redirect.
 
 ```php
-use Sanzgrapher\GetPay\Facades\GetPay;
+use Sanzgrapher\GetPay\GetPay;
+use Sanzgrapher\GetPay\MinorUnits;
 
-// Inertia share / API:
-return GetPay::frontendConfig();
-// papInfo, oprKey, insKey, checkoutLibraryUrl, baseUrl, businessName, imageUrl, currency, themeColor
+$getPay = app(GetPay::class);
+$options = $getPay->checkoutOptions(
+    $order->payment_reference,
+    MinorUnits::toMajor($order->amount, $order->currency),
+    $order->currency,
+)->userInfo(['name' => $order->name, 'email' => $order->email])
+  ->toArray();
+
+return response()->json($getPay->checkoutPayload($order->checkout_token, $options));
 ```
 
-Do **not** send `merchant_status_api_url` to the client.
+Include `@include('getpay::start')` on the page initiating checkout and call `await window.GetPayCheckout.start(payload, onError)` with the JSON returned by your order action. The SDK initializes GetPay and navigates to its checkout page. The SDK verifies a successful payment only when the signed success return resolves to a current merchant response with `SUCCESS` and the expected amount and currency. It calls the handler for a terminal `FAILED` response. A recognized payment with a nonterminal status stays processing. A success payload missing verification fields is rejected and can be retried. The merchant-status client uses bounded connection and response timeouts.
 
-### Build checkout options (server)
+## Customize the UI
 
-```php
-use Sanzgrapher\GetPay\CheckoutOptionsBuilder;
-use Sanzgrapher\GetPay\GetPayConfig;
+- Set `checkout_view` to a Blade view in your application and include `@include('getpay::mount')` within it. The partial accepts `loadingText`, `errorText`, `statusClass`, and `checkoutClass`. It gets the options and bundle URL from the package controller.
+- Set the merchant theme and logo through environment configuration or the options builder. Pass project-specific receipt or order summary HTML via `orderInformationUi()`.
+- Return your own confirmation or failure view from the completion handler. The app owns order status, fulfillment, and result-page access.
 
-$options = CheckoutOptionsBuilder::make(app(GetPayConfig::class))
-    ->clientRequestId($clientReference) // omit or set — never empty string
-    ->price(1000.00)
-    ->currency('USD')
-    ->websiteDomain(config('app.url'))
-    ->callbackUrls($successUrl, $failUrl)
-    ->orderInformationUi($html)
-    ->userInfo(['name' => $user->name, 'email' => $user->email])
-    ->toArray();
-```
+## Tests and provider documentation
 
-### App integration pattern (example application)
+the example application's checkout and payment-return feature tests exercise the integrated package routes with a mocked merchant-status endpoint. Package unit tests use Testbench.
 
-GetPay’s four pages map like this — **init the SDK on the payment page**, not on the product page:
-
-1. **Product / cart** — create pending order server-side, redirect browser to `/payment?booking=…` (or pass order query params).
-2. **Payment page** — branded shell + `<div id="checkout"></div>`; server builds options (`CheckoutOptionsBuilder`); JS loads bundle + `initialize()`. Callbacks point at success/fail URLs.
-3. **Fail URL** — iframe breakout + mark payment failed + merchant-status.
-4. **Success URL** — iframe breakout + token HMAC + merchant-status + confirm.
-
-Do **not** call `initialize()` on the product page and hop to a bare `/payment` via `onSuccess` — that leaves an empty shell and fights caching. Prefer Example Store’s auto-checkout on the payment page.
-
-```js
-const checkout = new window.GetPay({
-  ...options,
-  onSuccess: () => {}, // already on payment page
-  onError,
-});
-checkout.initialize();
-```
-
-GetPay still requires a dedicated `#checkout` mount and iframe breakout on success/fail ([docs](https://getpay.global/web-integration/)).
-
-### Verify return
-
-```php
-use Sanzgrapher\GetPay\MerchantStatusClient;
-use Sanzgrapher\GetPay\TokenValidator;
-
-$transactionId = app(TokenValidator::class)->transactionId($token);
-$clientReference = app(MerchantStatusClient::class)->clientReference($transactionId);
-// Look up your Payment/Booking by client_reference, then confirm.
-```
-
-### Success redirect middleware
-
-GetPay nests the Laravel signed query inside `?signature=...`. Alias registered as `getpay.redirect`:
-
-```php
-Route::get('/payments/getpay/success', [PaymentController::class, 'success'])
-    ->middleware('getpay.redirect')
-    ->name('payments.getpay.success');
-```
-
-Prefer Laravel signed URLs for `successUrl`.
-
-## App vs package
-
-
-| In this package          | Keep in the app                   |
-| ------------------------ | --------------------------------- |
-| Token HMAC               | Booking / payment models          |
-| Merchant-status HTTP     | Amounts, deposits, business rules |
-| Checkout options builder | Order summary HTML branding       |
-| Frontend config helper   | Routes, controllers, React pages  |
-| Success redirect parse   | Auth / login-after-pay            |
-
-
-## Tests
-
-From the package directory (installs Testbench locally):
-
-```bash
-cd packages/getpay-sdk
-composer install
-./vendor/bin/phpunit
-```
-
-## Docs
-
-- [Web Checkout Integration](https://getpay.global/web-integration/)
-- [Integration & Docs](https://getpay.global/integration-docs/)
-
-## Author
-
-**Narayan Dhakal** - [101717917+sanzgrapher@users.noreply.github.com](mailto:101717917+sanzgrapher@users.noreply.github.com)
+- [GetPay Web Checkout Integration](https://getpay.global/web-integration/)
+- [GetPay Integration & Docs](https://getpay.global/integration-docs/)

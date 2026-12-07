@@ -1,6 +1,16 @@
 <?php
 
 return [
+    'integration' => null,
+    'checkout_view' => 'getpay::checkout',
+    'checkout_path' => '/getpay/checkout/{checkout}',
+    'checkout_route' => 'getpay.checkout',
+    'checkout_middleware' => ['auth'],
+    'success_path' => '/getpay/success',
+    'success_route' => 'getpay.success',
+    'failure_path' => '/getpay/failure',
+    'failure_route' => 'getpay.failure',
+
 
     'opr_key' => env('GETPAY_OPR_KEY'),
 

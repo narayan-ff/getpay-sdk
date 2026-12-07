@@ -12,6 +12,10 @@ class GetPayServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom(__DIR__.'/../config/getpay.php', 'getpay');
 
+        if ($integration = config('getpay.integration')) {
+            $this->app->bind(CheckoutIntegration::class, $integration);
+        }
+
         $this->app->singleton(GetPayConfig::class, function (): GetPayConfig {
             return GetPayConfig::fromArray(config('getpay', []));
         });
@@ -35,6 +39,12 @@ class GetPayServiceProvider extends ServiceProvider
             $this->publishes([
                 __DIR__.'/../config/getpay.php' => config_path('getpay.php'),
             ], 'getpay-config');
+        }
+
+        $this->loadViewsFrom(__DIR__.'/../resources/views', 'getpay');
+
+        if (config('getpay.integration')) {
+            $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
         }
 
         /** @var Router $router */

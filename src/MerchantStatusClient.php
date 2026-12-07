@@ -2,6 +2,7 @@
 
 namespace Sanzgrapher\GetPay;
 
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 
 class MerchantStatusClient
@@ -32,10 +33,14 @@ class MerchantStatusClient
             return null;
         }
 
-        $response = Http::acceptJson()->post($url, [
-            'id' => $transactionId,
-            'papInfo' => $papInfo,
-        ]);
+        try {
+            $response = Http::acceptJson()->connectTimeout(3)->timeout(8)->post($url, [
+                'id' => $transactionId,
+                'papInfo' => $papInfo,
+            ]);
+        } catch (ConnectionException) {
+            return null;
+        }
 
         if ($response->failed()) {
             return null;
