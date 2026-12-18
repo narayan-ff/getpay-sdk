@@ -44,7 +44,7 @@ class ValidateGetPaySuccessRedirect
 
         // GetPay used &token= when URL already had query params.
         if ($siblingToken !== '' && $signaturePayload !== '') {
-            if (! $request->hasValidSignature(absolute: true, ignoreQuery: ['token'])) {
+            if (! $request->hasValidSignatureWhileIgnoring(['token'])) {
                 abort(403);
             }
 
