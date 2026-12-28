@@ -4,9 +4,13 @@ The package provides the GetPay checkout page, browser initialization and remoun
 
 ## Install and configure
 
-Add `https://github.com/sanzgrapher/getpay-sdk` as a VCS repository in your application’s Composer configuration, then run `composer require sanzgrapher/getpay-sdk:0.1.0`.
+Requires PHP 8.3 or newer and Laravel 12 or 13.
 
-Publish the configuration if you want a copy of all defaults:
+```bash
+composer require sanzgrapher/getpay-sdk
+```
+
+Publish the configuration, because you set your integration class there:
 
 ```bash
 php artisan vendor:publish --tag=getpay-config
@@ -27,6 +31,60 @@ Set `integration` in `config/getpay.php` to your implementation of `Sanzgrapher\
 2. Use the SDK to build options from that record. You can set buyer details, prefilled or disabled fields, and order summary HTML on the builder.
 3. The adapter's `checkout(Request $request, string $checkout)` looks up the pending order by its opaque identifier, checks ownership or other checkout eligibility, and returns `['checkoutOptions' => $options]` plus any data needed by your view. Build the options from the same saved price and currency used for verification.
 4. The adapter's `payment(string $clientReference)` returns the expected integer amount in minor units, currency, and a completion closure. The package calls the closure with the transaction ID, current merchant response, and the outcome (`true` for paid, `false` for failed, or `null` for processing). Persist the result idempotently, fulfill the order as appropriate, and return your result page or redirect.
+
+The adapter looks like this. `Order` and the routes are yours:
+
+```php
+namespace App\Payments;
+
+use App\Models\Order;
+use Illuminate\Http\Request;
+use Sanzgrapher\GetPay\CheckoutIntegration;
+use Sanzgrapher\GetPay\GetPay;
+use Sanzgrapher\GetPay\MinorUnits;
+
+class OrderCheckout implements CheckoutIntegration
+{
+    public function checkout(Request $request, string $checkout): array
+    {
+        $order = Order::where('checkout_token', $checkout)
+            ->where('user_id', $request->user()->id)
+            ->where('status', 'pending')
+            ->firstOrFail();
+
+        return [
+            'checkoutOptions' => app(GetPay::class)->checkoutOptions(
+                $order->payment_reference,
+                MinorUnits::toMajor($order->amount, $order->currency),
+                $order->currency,
+            )->toArray(),
+        ];
+    }
+
+    public function payment(string $clientReference): array
+    {
+        $order = Order::where('payment_reference', $clientReference)->firstOrFail();
+
+        return [
+            'amount' => $order->amount, // integer, minor units
+            'currency' => $order->currency,
+            'complete' => function (string $transactionId, array $transaction, ?bool $paid) use ($order) {
+                // The buyer can reload the return page, so only move a pending order.
+                if ($paid !== null) {
+                    Order::whereKey($order->id)->where('status', 'pending')->update([
+                        'status' => $paid ? 'paid' : 'failed',
+                        'transaction_id' => $transactionId,
+                    ]);
+                }
+
+                return redirect()->route('orders.show', $order);
+            },
+        ];
+    }
+}
+```
+
+Start a checkout from your order action:
 
 ```php
 use Sanzgrapher\GetPay\GetPay;
@@ -57,3 +115,7 @@ Run `composer install` and `vendor/bin/phpunit` to execute the SDK tests with La
 
 - [GetPay Web Checkout Integration](https://getpay.global/web-integration/)
 - [GetPay Integration & Docs](https://getpay.global/integration-docs/)
+
+## License
+
+[MIT](LICENSE)
